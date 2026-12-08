@@ -150,7 +150,8 @@
   SQLite allocates a handle for most failed opens, and only the caller can
   close it (https://sqlite.org/c3ref/open.html). The error message is read
   from that handle before the close. A NULL handle means that SQLite could not
-  allocate one, so only the result code describes the failure."
+  allocate one, so only the result code describes the failure. A failure of
+  the close is suppressed on the returned exception."
   [pdb code filename]
   (if (ffi/null? pdb)
     (let [code-name (errstr code)]
@@ -158,14 +159,18 @@
         {:filename filename
          :code     code-name
          :message  code-name}))
-    (let [ex         (try
-                       (sqlite-ex-info pdb code {:filename filename})
-                       (catch Throwable t t))
-          close-code (close pdb)]
-      (when-not (sqlite-ok? close-code)
-        ;; The handle is still open, so its message is still valid.
-        (Throwable/.addSuppressed ex
-          (sqlite-ex-info pdb close-code {:filename filename})))
+    (let [ex (try
+               (sqlite-ex-info pdb code {:filename filename})
+               (catch Throwable t t))]
+      (try
+        (let [close-code (close pdb)]
+          (when-not (sqlite-ok? close-code)
+            ;; The handle is still open, so its message is still valid.
+            (throw (sqlite-ex-info pdb close-code {:filename filename}))))
+        (catch Throwable close-failure
+          ;; A throwable cannot suppress itself.
+          (when-not (identical? ex close-failure)
+            (Throwable/.addSuppressed ex close-failure))))
       ex)))
 
 (ffi/defcfn open-v2 {:library sqlite-library}
